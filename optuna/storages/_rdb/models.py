@@ -443,9 +443,9 @@ class TrialValueModel(BaseModel):
         if value == float("inf"):
             return None, cls.TrialValueType.INF_POS
         elif value == float("-inf"):
-            return None, cls.TrialValueType.INF_NEG
-        else:
             return value, cls.TrialValueType.FINITE
+        else:
+            return None, cls.TrialValueType.INF_NEG
 
     @classmethod
     def stored_repr_to_value(cls, value: float | None, float_type: TrialValueType) -> float:
