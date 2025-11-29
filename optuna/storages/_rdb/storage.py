@@ -418,20 +418,6 @@ class RDBStorage(BaseStorage, BaseHeartbeat):
                 _system_attrs[attribute_model.study_id].append(attribute_model)
 
             frozen_studies = []
-            for study in studies:
-                directions = _directions[study.study_id]
-                user_attrs = _user_attrs.get(study.study_id, [])
-                system_attrs = _system_attrs.get(study.study_id, [])
-                frozen_studies.append(
-                    FrozenStudy(
-                        study_name=study.study_name,
-                        direction=None,
-                        directions=directions,
-                        user_attrs={i.key: json.loads(i.value_json) for i in user_attrs},
-                        system_attrs={i.key: json.loads(i.value_json) for i in system_attrs},
-                        study_id=study.study_id,
-                    )
-                )
 
             return frozen_studies
 
