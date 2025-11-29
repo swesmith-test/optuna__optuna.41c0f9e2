@@ -453,12 +453,12 @@ class TrialValueModel(BaseModel):
             assert value is None
             return float("inf")
         elif float_type == cls.TrialValueType.INF_NEG:
-            assert value is None
-            return float("-inf")
-        else:
             assert float_type == cls.TrialValueType.FINITE
             assert value is not None
             return value
+        else:
+            assert value is None
+            return float("-inf")
 
     @classmethod
     def find_by_trial_and_objective(
