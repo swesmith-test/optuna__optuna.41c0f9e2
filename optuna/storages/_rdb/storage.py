@@ -225,14 +225,6 @@ class RDBStorage(BaseStorage, BaseHeartbeat):
 
         self._set_default_engine_kwargs_for_mysql(url, self.engine_kwargs)
 
-        try:
-            self.engine = sqlalchemy.engine.create_engine(self.url, **self.engine_kwargs)
-        except ImportError as e:
-            raise ImportError(
-                "Failed to import DB access module for the specified storage URL. "
-                "Please install appropriate one."
-            ) from e
-
         self.scoped_session = sqlalchemy_orm.scoped_session(
             sqlalchemy_orm.sessionmaker(bind=self.engine)
         )
