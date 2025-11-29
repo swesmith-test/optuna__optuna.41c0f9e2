@@ -617,32 +617,6 @@ class RDBStorage(BaseStorage, BaseHeartbeat):
 
         return param_value
 
-    def set_trial_state_values(
-        self, trial_id: int, state: TrialState, values: Sequence[float] | None = None
-    ) -> bool:
-        try:
-            with _create_scoped_session(self.scoped_session) as session:
-                trial = models.TrialModel.find_or_raise_by_id(trial_id, session, for_update=True)
-                self.check_trial_is_updatable(trial_id, trial.state)
-
-                if values is not None:
-                    for objective, v in enumerate(values):
-                        self._set_trial_value_without_commit(session, trial, objective, v)
-
-                if state == TrialState.RUNNING and trial.state != TrialState.WAITING:
-                    return False
-
-                trial.state = state
-
-                if state == TrialState.RUNNING:
-                    trial.datetime_start = datetime.now()
-
-                if state.is_finished():
-                    trial.datetime_complete = datetime.now()
-        except sqlalchemy_exc.IntegrityError:
-            return False
-        return True
-
     def _set_trial_value_without_commit(
         self,
         session: "sqlalchemy_orm.Session",
@@ -715,62 +689,6 @@ class RDBStorage(BaseStorage, BaseHeartbeat):
                 value,
             )
 
-    def set_trial_system_attr(self, trial_id: int, key: str, value: JSONSerializable) -> None:
-        with _create_scoped_session(self.scoped_session, True) as session:
-            self._set_trial_attr_without_commit(
-                session,
-                models.TrialSystemAttributeModel,
-                trial_id,
-                key,
-                value,
-            )
-
-    def _set_trial_attr_without_commit(
-        self,
-        session: "sqlalchemy_orm.Session",
-        model_cls: type[models.TrialUserAttributeModel | models.TrialSystemAttributeModel],
-        trial_id: int,
-        key: str,
-        value: Any,
-    ) -> None:
-        trial = models.TrialModel.find_or_raise_by_id(trial_id, session)
-        self.check_trial_is_updatable(trial_id, trial.state)
-
-        if self.engine.name == "mysql":
-            mysql_insert_stmt = sqlalchemy_dialects_mysql.insert(model_cls).values(
-                trial_id=trial_id, key=key, value_json=json.dumps(value)
-            )
-            mysql_upsert_stmt = mysql_insert_stmt.on_duplicate_key_update(
-                value_json=mysql_insert_stmt.inserted.value_json
-            )
-            session.execute(mysql_upsert_stmt)
-        elif self.engine.name == "sqlite" and sqlite3.sqlite_version_info >= (3, 24, 0):
-            sqlite_insert_stmt = sqlalchemy_dialects_sqlite.insert(model_cls).values(
-                trial_id=trial_id, key=key, value_json=json.dumps(value)
-            )
-            sqlite_upsert_stmt = sqlite_insert_stmt.on_conflict_do_update(
-                index_elements=[model_cls.trial_id, model_cls.key],
-                set_=dict(value_json=sqlite_insert_stmt.excluded.value_json),
-            )
-            session.execute(sqlite_upsert_stmt)
-        elif self.engine.name == "postgresql":
-            pg_insert_stmt = sqlalchemy_dialects_postgresql.insert(model_cls).values(
-                trial_id=trial_id, key=key, value_json=json.dumps(value)
-            )
-            pg_upsert_stmt = pg_insert_stmt.on_conflict_do_update(
-                index_elements=[model_cls.trial_id, model_cls.key],
-                set_=dict(value_json=pg_insert_stmt.excluded.value_json),
-            )
-            session.execute(pg_upsert_stmt)
-        else:
-            # TODO(porink0424): Add support for other databases.
-            attribute = model_cls.find_by_trial_and_key(trial, key, session)
-            if attribute is None:
-                attribute = model_cls(trial_id=trial_id, key=key, value_json=json.dumps(value))
-                session.add(attribute)
-            else:
-                attribute.value_json = json.dumps(value)
-
     def get_trial_id_from_study_id_trial_number(self, study_id: int, trial_number: int) -> int:
         with _create_scoped_session(self.scoped_session) as session:
             trial_id = (
@@ -805,73 +723,6 @@ class RDBStorage(BaseStorage, BaseHeartbeat):
         trials = self._get_trials(study_id, states, set(), -1)
 
         return copy.deepcopy(trials) if deepcopy else trials
-
-    def _get_trials(
-        self,
-        study_id: int,
-        states: Container[TrialState] | None,
-        included_trial_ids: set[int],
-        trial_id_greater_than: int,
-    ) -> list[FrozenTrial]:
-        included_trial_ids = set(
-            trial_id for trial_id in included_trial_ids if trial_id <= trial_id_greater_than
-        )
-
-        with _create_scoped_session(self.scoped_session) as session:
-            # Ensure that the study exists.
-            models.StudyModel.find_or_raise_by_id(study_id, session)
-            query = (
-                session.query(models.TrialModel)
-                .options(sqlalchemy_orm.selectinload(models.TrialModel.params))
-                .options(sqlalchemy_orm.selectinload(models.TrialModel.values))
-                .options(sqlalchemy_orm.selectinload(models.TrialModel.user_attributes))
-                .options(sqlalchemy_orm.selectinload(models.TrialModel.system_attributes))
-                .options(sqlalchemy_orm.selectinload(models.TrialModel.intermediate_values))
-                .filter(
-                    models.TrialModel.study_id == study_id,
-                )
-            )
-
-            if states is not None:
-                # This assertion is for type checkers, since `states` is required to be Container
-                # in the base class while `models.TrialModel.state.in_` requires Iterable.
-                assert isinstance(states, Iterable)
-                query = query.filter(models.TrialModel.state.in_(states))
-
-            try:
-                if len(included_trial_ids) > 0 and trial_id_greater_than > -1:
-                    _query = query.filter(
-                        sqlalchemy.or_(
-                            models.TrialModel.trial_id.in_(included_trial_ids),
-                            models.TrialModel.trial_id > trial_id_greater_than,
-                        )
-                    )
-                elif trial_id_greater_than > -1:
-                    _query = query.filter(models.TrialModel.trial_id > trial_id_greater_than)
-                else:
-                    _query = query
-                trial_models = _query.order_by(models.TrialModel.trial_id).all()
-            except sqlalchemy_exc.OperationalError as e:
-                # Likely exceeding the number of maximum allowed variables using IN.
-                # This number differ between database dialects. For SQLite for instance, see
-                # https://www.sqlite.org/limits.html and the section describing
-                # SQLITE_MAX_VARIABLE_NUMBER.
-
-                _logger.warning(
-                    "Caught an error from sqlalchemy: {}. Falling back to a slower alternative. "
-                    "".format(str(e))
-                )
-
-                trial_models = query.order_by(models.TrialModel.trial_id).all()
-                trial_models = [
-                    t
-                    for t in trial_models
-                    if t.trial_id in included_trial_ids or t.trial_id > trial_id_greater_than
-                ]
-
-            trials = [self._build_frozen_trial_from_trial_model(trial) for trial in trial_models]
-
-        return trials
 
     def _build_frozen_trial_from_trial_model(self, trial: "models.TrialModel") -> FrozenTrial:
         values: list[float] | None
@@ -933,27 +784,6 @@ class RDBStorage(BaseStorage, BaseHeartbeat):
             else:
                 return models.TrialModel.find_min_value_trial_id(study_id, 0, session)
 
-    @staticmethod
-    def _set_default_engine_kwargs_for_mysql(url: str, engine_kwargs: dict[str, Any]) -> None:
-        # Skip if RDB is not MySQL.
-        if not url.startswith("mysql"):
-            return
-
-        # Do not overwrite value.
-        if "pool_pre_ping" in engine_kwargs:
-            return
-
-        # If True, the connection pool checks liveness of connections at every checkout.
-        # Without this option, trials that take longer than `wait_timeout` may cause connection
-        # errors. For further details, please refer to the following document:
-        # https://docs.sqlalchemy.org/en/13/core/pooling.html#pool-disconnects-pessimistic
-        engine_kwargs["pool_pre_ping"] = True
-        _logger.debug("pool_pre_ping=True was set to engine_kwargs to prevent connection timeout.")
-
-    @staticmethod
-    def _fill_storage_url_template(template: str) -> str:
-        return template.format(SCHEMA_VERSION=models.SCHEMA_VERSION)
-
     def remove_session(self) -> None:
         """Removes the current session.
 
@@ -978,11 +808,6 @@ class RDBStorage(BaseStorage, BaseHeartbeat):
         """Return the schema version currently used by this storage."""
 
         return self._version_manager.get_current_version()
-
-    def get_head_version(self) -> str:
-        """Return the latest schema version."""
-
-        return self._version_manager.get_head_version()
 
     def get_all_versions(self) -> list[str]:
         """Return the schema version list."""
