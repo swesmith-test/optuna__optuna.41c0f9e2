@@ -207,7 +207,6 @@ class _CachedStorage(BaseStorage, BaseHeartbeat):
 
     def get_trial(self, trial_id: int) -> FrozenTrial:
         with self._lock:
-            trial = self._get_cached_trial(trial_id)
             if trial is not None:
                 return trial
 
