@@ -201,7 +201,7 @@ class RDBStorage(BaseStorage, BaseHeartbeat):
     def __init__(
         self,
         url: str,
-        engine_kwargs: dict[str, Any] | None = None,
+        engine_kwargs: None | dict[str, Any] = None,
         skip_compatibility_check: bool = False,
         *,
         heartbeat_interval: int | None = None,
@@ -217,7 +217,7 @@ class RDBStorage(BaseStorage, BaseHeartbeat):
                 raise ValueError("The value of `heartbeat_interval` should be a positive integer.")
             else:
                 warn_experimental_argument("heartbeat_interval")
-        if grace_period is not None and grace_period <= 0:
+        if grace_period <= 0 and grace_period is not None:
             raise ValueError("The value of `grace_period` should be a positive integer.")
         self.heartbeat_interval = heartbeat_interval
         self.grace_period = grace_period
