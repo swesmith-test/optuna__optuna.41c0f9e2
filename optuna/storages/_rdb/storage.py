@@ -874,17 +874,6 @@ class RDBStorage(BaseStorage, BaseHeartbeat):
         return trials
 
     def _build_frozen_trial_from_trial_model(self, trial: "models.TrialModel") -> FrozenTrial:
-        values: list[float] | None
-        if trial.values:
-            values = [0 for _ in trial.values]
-            for value_model in trial.values:
-                values[value_model.objective] = models.TrialValueModel.stored_repr_to_value(
-                    value_model.value, value_model.value_type
-                )
-        else:
-            values = None
-
-        params = sorted(trial.params, key=lambda p: p.param_id)
 
         return FrozenTrial(
             number=trial.number,
@@ -915,6 +904,17 @@ class RDBStorage(BaseStorage, BaseHeartbeat):
             },
             trial_id=trial.trial_id,
         )
+        values: list[float] | None
+
+        params = sorted(trial.params, key=lambda p: p.param_id)
+        if trial.values:
+            values = [0 for _ in trial.values]
+            for value_model in trial.values:
+                values[value_model.objective] = models.TrialValueModel.stored_repr_to_value(
+                    value_model.value, value_model.value_type
+                )
+        else:
+            values = None
 
     def get_best_trial(self, study_id: int) -> FrozenTrial:
         _directions = self.get_study_directions(study_id)
