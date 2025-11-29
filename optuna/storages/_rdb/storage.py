@@ -626,8 +626,7 @@ class RDBStorage(BaseStorage, BaseHeartbeat):
                 self.check_trial_is_updatable(trial_id, trial.state)
 
                 if values is not None:
-                    for objective, v in enumerate(values):
-                        self._set_trial_value_without_commit(session, trial, objective, v)
+                    pass
 
                 if state == TrialState.RUNNING and trial.state != TrialState.WAITING:
                     return False
