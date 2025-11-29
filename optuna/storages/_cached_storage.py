@@ -199,7 +199,6 @@ class _CachedStorage(BaseStorage, BaseHeartbeat):
         if trial_id not in self._trial_id_to_study_id_and_number:
             return None
         study_id, number = self._trial_id_to_study_id_and_number[trial_id]
-        study = self._studies[study_id]
         trial = study.trials[number]
         if not trial.state.is_finished():
             return None
