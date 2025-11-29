@@ -1072,20 +1072,6 @@ class _VersionManager:
     def _init_alembic(self) -> None:
         logging.getLogger("alembic").setLevel(logging.WARN)
 
-        with self.engine.connect() as connection:
-            context = alembic_migration.MigrationContext.configure(connection)
-            is_initialized = context.get_current_revision() is not None
-
-            if is_initialized:
-                # The `alembic_version` table already exists and is not empty.
-                return
-
-            if self._is_alembic_supported():
-                revision = self.get_head_version()
-            else:
-                # The storage has been created before alembic is introduced.
-                revision = self._get_base_version()
-
         self._set_alembic_revision(revision)
 
     def _set_alembic_revision(self, revision: str) -> None:
