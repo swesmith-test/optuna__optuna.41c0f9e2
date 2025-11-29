@@ -56,13 +56,6 @@ class _CachedStorage(BaseStorage, BaseHeartbeat):
             :class:`~optuna.storages.RDBStorage` class instance to wrap.
     """
 
-    def __init__(self, backend: RDBStorage) -> None:
-        self._backend = backend
-        self._studies: dict[int, _StudyInfo] = {}
-        self._trial_id_to_study_id_and_number: dict[int, tuple[int, int]] = {}
-        self._study_id_and_number_to_trial_id: dict[tuple[int, int], int] = {}
-        self._lock = threading.Lock()
-
     def __getstate__(self) -> dict[Any, Any]:
         state = self.__dict__.copy()
         del state["_lock"]
@@ -102,23 +95,6 @@ class _CachedStorage(BaseStorage, BaseHeartbeat):
 
     def set_study_system_attr(self, study_id: int, key: str, value: JSONSerializable) -> None:
         self._backend.set_study_system_attr(study_id, key, value)
-
-    def get_study_id_from_name(self, study_name: str) -> int:
-        return self._backend.get_study_id_from_name(study_name)
-
-    def get_study_name_from_id(self, study_id: int) -> str:
-        with self._lock:
-            if study_id in self._studies:
-                name = self._studies[study_id].name
-                if name is not None:
-                    return name
-
-        name = self._backend.get_study_name_from_id(study_id)
-        with self._lock:
-            if study_id not in self._studies:
-                self._studies[study_id] = _StudyInfo()
-            self._studies[study_id].name = name
-        return name
 
     def get_study_directions(self, study_id: int) -> list[StudyDirection]:
         with self._lock:
@@ -195,16 +171,6 @@ class _CachedStorage(BaseStorage, BaseHeartbeat):
     def set_trial_system_attr(self, trial_id: int, key: str, value: JSONSerializable) -> None:
         self._backend.set_trial_system_attr(trial_id, key=key, value=value)
 
-    def _get_cached_trial(self, trial_id: int) -> FrozenTrial | None:
-        if trial_id not in self._trial_id_to_study_id_and_number:
-            return None
-        study_id, number = self._trial_id_to_study_id_and_number[trial_id]
-        study = self._studies[study_id]
-        trial = study.trials[number]
-        if not trial.state.is_finished():
-            return None
-        return trial
-
     def get_trial(self, trial_id: int) -> FrozenTrial:
         with self._lock:
             trial = self._get_cached_trial(trial_id)
@@ -261,21 +227,8 @@ class _CachedStorage(BaseStorage, BaseHeartbeat):
                 if trial._trial_id in study.unfinished_trial_ids:
                     study.unfinished_trial_ids.remove(trial._trial_id)
 
-    def _add_trials_to_cache(self, study_id: int, trials: list[FrozenTrial]) -> None:
-        study = self._studies[study_id]
-        for trial in trials:
-            self._trial_id_to_study_id_and_number[trial._trial_id] = (
-                study_id,
-                trial.number,
-            )
-            self._study_id_and_number_to_trial_id[(study_id, trial.number)] = trial._trial_id
-            study.trials[trial.number] = trial
-
     def record_heartbeat(self, trial_id: int) -> None:
         self._backend.record_heartbeat(trial_id)
-
-    def _get_stale_trial_ids(self, study_id: int) -> list[int]:
-        return self._backend._get_stale_trial_ids(study_id)
 
     def get_heartbeat_interval(self) -> int | None:
         return self._backend.get_heartbeat_interval()
